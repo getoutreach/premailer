@@ -218,8 +218,42 @@ class Premailer
       :create_shorthands => true,
       :html_fragment => false,
       :adapter => Adapter.use,
+      :avoid_css_from_html => false,
       :drop_unmergeable_css_rules => false
     }.merge(options)
+  # @option options [Boolean] :avoid_css_from_html Ignore CSS found in HTML.  Probably breaks stuff.  Default is false.
+  def initialize(html, options = {})
+    @options = {:warn_level => Warnings::SAFE,
+                :line_length => 65,
+                :link_query_string => nil,
+                :base_url => nil,
+                :rgb_to_hex_attributes => true,
+                :remove_classes => false,
+                :remove_ids => false,
+                :remove_comments => false,
+                :remove_scripts => true,
+                :reset_contenteditable => true,
+                :css => [],
+                :css_to_attributes => true,
+                :preserve_style_attribute => false,
+                :with_html_string => false,
+                :css_string => nil,
+                :preserve_styles => false,
+                :preserve_reset => true,
+                :verbose => false,
+                :debug => false,
+                :io_exceptions => false,
+                :include_link_tags => true,
+                :include_style_tags => true,
+                :input_encoding => 'ASCII-8BIT',
+                :output_encoding => nil,
+                :replace_html_entities => false,
+                :escape_url_attributes => true,
+                :unescaped_ampersand => false,
+                :create_shorthands => true,
+                :html_fragment => false,
+                :adapter => Adapter.use,
+                }.merge(options)
 
     @html_file = html
     @is_local_file = @options[:with_html_string] || Premailer.local_data?(html)
@@ -264,7 +298,7 @@ class Premailer
       @processed_doc = append_query_string(@processed_doc, options[:link_query_string])
     end
     load_css_from_options!
-    load_css_from_html!
+    load_css_from_html! unless options[:avoid_css_from_html]
   end
 
   # CSS warnings.

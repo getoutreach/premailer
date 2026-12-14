@@ -1,11 +1,24 @@
-# Keep Gemfile.lock from repo. Reason: https://grosser.it/2015/08/14/check-in-your-gemfile-lock/
+# frozen_string_literal: true
+# keep Gemfile.lock checked in, because: https://grosser.it/2015/08/14/check-in-your-gemfile-lock/
 
-source "https://rubygems.org"
-
-gem 'css_parser', :git => 'https://github.com/premailer/css_parser.git'
+source 'https://rubygems.org'
 
 platforms :jruby do
   gem 'jruby-openssl'
 end
 
+group :development, :test do
+  gem 'pry'
+end
+
 gemspec
+gem 'bump', group: :development
+gem 'webmock', group: :development
+gem 'rubocop-performance', group: :development
+gem 'rubocop', '~> 1.93.0', group: :development # locked to make bundle update not add new rules
+gem 'redcarpet', '~> 3.0', group: :development
+gem 'yard', '~> 0.9', group: :development
+gem 'rake', group: :development
+gem 'nokogiri', '~> 1.16', group: :development
+gem 'maxitest', group: :development # add_development_dependency
+gem "bundler", ">= 1.3", group: :development

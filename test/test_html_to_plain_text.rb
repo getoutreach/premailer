@@ -1,11 +1,11 @@
-# encoding: utf-8
-require File.expand_path(File.dirname(__FILE__)) + '/helper'
+# frozen_string_literal: true
+require __dir__ + '/helper'
 
 class TestHtmlToPlainText < Premailer::TestCase
   include HtmlToPlainText
 
   def test_to_plain_text_with_fragment
-    premailer = Premailer.new('<p>Test</p>', :with_html_string => true)
+    premailer = Premailer.new('<p>Test</p>', :adapter => :nokogiri, :with_html_string => true)
     assert_match /Test/, premailer.to_plain_text
   end
 
@@ -19,7 +19,7 @@ class TestHtmlToPlainText < Premailer::TestCase
 		</html>
 END_HTML
 
-    premailer = Premailer.new(html, :with_html_string => true)
+    premailer = Premailer.new(html, :adapter => :nokogiri, :with_html_string => true)
     assert_match /Test/, premailer.to_plain_text
   end
 
@@ -31,12 +31,52 @@ END_HTML
 		<p>Test
 END_HTML
 
-    premailer = Premailer.new(html, :with_html_string => true)
+    premailer = Premailer.new(html, :adapter => :nokogiri, :with_html_string => true)
     assert_match /Test/, premailer.to_plain_text
+  end
+
+  def test_to_plain_text_with_script
+    html = <<END_HTML
+    <script>
+    window.location.href
+    </script>
+END_HTML
+
+    premailer = Premailer.new(html, :with_html_string => true)
+    assert_empty premailer.to_plain_text
+  end
+
+  def test_plain_text_omits_preserved_style_metadata
+    html = '<body><style>@media screen { p { color: red; } }</style><p>Hello</p><script>hidden()</script></body>'
+    [:nokogiri, :nokogiri_fast, :nokogumbo].each do |adapter|
+      pm = Premailer.new(html, :with_html_string => true, :adapter => adapter, :preserve_styles => true)
+      assert_equal 'Hello', pm.to_plain_text, "Using: #{adapter}"
+      assert_match /@media/, pm.to_inline_css
+      assert_equal 'Hello', pm.to_plain_text
+    end
+  end
+
+  def test_multiple_metadata_blocks_keep_intervening_text
+    html = '<style>a {color:red}</style>First<style>b {color:blue}</style> second<script>one()</script> third<script>two()</script>'
+    assert_plaintext 'First second third', html
+  end
+
+  def test_metadata_tags_are_case_insensitive_and_multiline
+    html = "<STYLE type='text/css'>\np { color:red }\n</STYLE><p>Hello</p><SCRIPT>\nsecret()\n</SCRIPT>"
+    assert_plaintext 'Hello', html
+  end
+
+  def test_escaped_metadata_markup_is_readable_text
+    assert_plaintext '<style>example</style>', '&lt;style&gt;example&lt;/style&gt;'
+    assert_plaintext '<script>example</script>', '&lt;script&gt;example&lt;/script&gt;'
   end
 
   def test_specialchars
     assert_plaintext 'cédille garçon & à ñ', 'c&eacute;dille gar&#231;on &amp; &agrave; &ntilde;'
+  end
+
+  def test_specialchars_next_to_unclosed_angle_brackets
+    assert_plaintext 'if a < b & c <d', 'if a &lt; b &amp; c <d'
   end
 
   def test_stripping_whitespace
@@ -56,7 +96,7 @@ END_HTML
 		</p>
 END_HTML
 
-    premailer = Premailer.new(html, :with_html_string => true)
+    premailer = Premailer.new(html, :adapter => :nokogiri, :with_html_string => true)
     assert_match /Test line 2/, premailer.to_plain_text
   end
 
@@ -82,7 +122,7 @@ END_HTML
     <!-- end text/html -->
     <p>text</p>
 END_HTML
-    premailer = Premailer.new(html, :with_html_string => true)
+    premailer = Premailer.new(html, :adapter => :nokogiri, :with_html_string => true)
     assert_match /test\n\ntext/, premailer.to_plain_text
   end
 
@@ -115,11 +155,11 @@ END_HTML
   end
 
   def test_wrapping_lines_with_many_spaces
-    assert_plaintext "Long     line\nnext line", "Long     line next line", nil ,14
+    assert_plaintext "Long     line\nnext line", "Long     line next line", nil, 14
   end
 
   def test_img_alt_tags
-    # ensure html imag tags that aren't self-closed are parsed,
+    # ensure html img tags that aren't self-closed are parsed,
     # along with accepting both '' and "" as attribute quotes
 
     # <img alt="" />
@@ -130,6 +170,14 @@ END_HTML
     assert_plaintext 'Example ( http://example.com/ )', "<a href='http://example.com/'><img src='http://example.ru/hello.jpg' alt='Example'/></a>"
     # <img alt=''>
     assert_plaintext 'Example ( http://example.com/ )', "<a href='http://example.com/'><img src='http://example.ru/hello.jpg' alt='Example'></a>"
+
+    # ensure that img alt text is handled properly for multiple
+    # img tags on the same line
+
+    # <img alt="before"> then <img alt="after">
+    assert_plaintext "before then after", '<img alt="before"> then <img alt="after">'
+    # <img> just <img alt="after">
+    assert_plaintext "just after", '<img> just <img alt="after">'
   end
 
   def test_links
@@ -166,20 +214,26 @@ END_HTML
     assert_plaintext 'Link ( [[!unsubscribe]] )', '<a href="[[!unsubscribe]]">Link</a>'
 
     # empty link gets dropped, and shouldn't run forever
-    assert_plaintext(("This is some more text\n\n" * 14 + "This is some more text"), "<a href=\"test\"></a>#{"\n<p>This is some more text</p>" * 15}")
+    assert_plaintext(("This is some more text\n\n" * 14) + "This is some more text", "<a href=\"test\"></a>#{"\n<p>This is some more text</p>" * 15}")
 
     # links that go outside of line should wrap nicely
     assert_plaintext "Long text before the actual link and then LINK TEXT \n( http://www.long.link ) and then more text that does not wrap", 'Long text before the actual link and then <a href="http://www.long.link"/>LINK TEXT</a> and then more text that does not wrap'
 
     # same text and link
     assert_plaintext 'http://example.com', '<a href="http://example.com">http://example.com</a>'
+
+    # link that includes a single quote
+    assert_plaintext "King's Gambit ( https://en.wikipedia.org/wiki/King's_Gambit )", "<a href=\"https://en.wikipedia.org/wiki/King's_Gambit\">King's Gambit</a>"
+
+    # link that includes double quotes
+    assert_plaintext '"Weird Al" Yankovic ( https://en.wikipedia.org/wiki/%22Weird_Al%22_Yankovic )', '<a href="https://en.wikipedia.org/wiki/%22Weird_Al%22_Yankovic">"Weird Al" Yankovic</a>', nil, 100
   end
 
   # see https://github.com/alexdunae/premailer/issues/72
   def test_multiple_links_per_line
     assert_plaintext 'This is link1 ( http://www.google.com ) and link2 ( http://www.google.com ) is next.',
                      '<p>This is <a href="http://www.google.com" >link1</a> and <a href="http://www.google.com" >link2 </a> is next.</p>',
-                     nil, 10000
+                     nil, 10_000
   end
 
   # see https://github.com/alexdunae/premailer/issues/72
@@ -195,6 +249,15 @@ END_HTML
                 Example -->
             </th>
     HTML
+  end
+
+  def test_link_with_no_href
+    assert_plaintext 'foobar ( http://example.com/ )', '<a>foo</a><a href="http://example.com/">bar</a>'
+    assert_plaintext 'foobar ( http://example.com/ )', "<a>foo</a><a href='http://example.com/'>bar</a>"
+    assert_plaintext 'foobar ( http://example.com/ )', '<a attr="attr">foo</a><a href="http://example.com/">bar</a>'
+    assert_plaintext 'foobar ( http://example.com/ )', '<a attr=\'attr\'>foo</a><a href="http://example.com/">bar</a>'
+    assert_plaintext 'foobar ( http://example.com/ )', "<a attr='attr'>foo</a><a href='http://example.com/'>bar</a>"
+    assert_plaintext 'foobar ( http://example.com/ )', "<a attr=\"attr\">foo</a><a href='http://example.com/'>bar</a>"
   end
 
   def assert_plaintext(out, raw, msg = nil, line_length = 65)
